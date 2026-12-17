@@ -590,8 +590,61 @@ void CMainDlg::ApplyFontSize(UINT newSize)
         return;
 
     const UINT oldSize = m_fontSize;
+    const bool wasMaximized = ::IsZoomed(m_hWnd) != FALSE;
+    if (wasMaximized)
+    {
+        // Scale from the normal (restored) window rectangle. Otherwise the
+        // controls grow inside the unchanged maximized client area and the
+        // right/bottom controls (including this dropdown) go out of reach.
+        ::ShowWindow(m_hWnd, SW_RESTORE);
+    }
+
     RECT windowRect = {};
     ::GetWindowRect(m_hWnd, &windowRect);
+    const int oldWidth = windowRect.right - windowRect.left;
+    const int oldHeight = windowRect.bottom - windowRect.top;
+    int newWidth = MulDiv(oldWidth, (int)newSize, (int)oldSize);
+    int newHeight = MulDiv(oldHeight, (int)newSize, (int)oldSize);
+    int newLeft = windowRect.left;
+    int newTop = windowRect.top;
+
+    MONITORINFO monitorInfo = { sizeof(monitorInfo) };
+    HMONITOR hMonitor = ::MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST);
+    if (hMonitor && ::GetMonitorInfo(hMonitor, &monitorInfo))
+    {
+        const int workWidth = monitorInfo.rcWork.right - monitorInfo.rcWork.left;
+        const int workHeight = monitorInfo.rcWork.bottom - monitorInfo.rcWork.top;
+        if (newWidth > workWidth || newHeight > workHeight)
+        {
+            // Refuse a size that would make the window larger than the usable
+            // monitor area. Otherwise controls could end up outside the window
+            // and the font-size dropdown itself would become unreachable.
+            const int count = (int)SendDlgItemMessage(IDC_FONTSIZE, CB_GETCOUNT, 0, 0);
+            for (int i = 0; i < count; i++)
+            {
+                if ((UINT)SendDlgItemMessage(IDC_FONTSIZE, CB_GETITEMDATA, (WPARAM)i, 0) == oldSize)
+                {
+                    SendDlgItemMessage(IDC_FONTSIZE, CB_SETCURSEL, (WPARAM)i, 0);
+                    break;
+                }
+            }
+            ::MessageBeep(MB_ICONWARNING);
+            if (wasMaximized)
+                ::ShowWindow(m_hWnd, SW_MAXIMIZE);
+            return;
+        }
+
+        // Keep the top-left corner fixed where possible; only shift the window
+        // if its scaled rectangle would cross the monitor work-area boundary.
+        if (newLeft + newWidth > monitorInfo.rcWork.right)
+            newLeft = monitorInfo.rcWork.right - newWidth;
+        if (newTop + newHeight > monitorInfo.rcWork.bottom)
+            newTop = monitorInfo.rcWork.bottom - newHeight;
+        if (newLeft < monitorInfo.rcWork.left)
+            newLeft = monitorInfo.rcWork.left;
+        if (newTop < monitorInfo.rcWork.top)
+            newTop = monitorInfo.rcWork.top;
+    }
 
     m_bInFontSizeChange = true;
     m_fontSize = newSize;
@@ -599,47 +652,14 @@ void CMainDlg::ApplyFontSize(UINT newSize)
     ScaleChildWindows(m_hWnd, oldSize, newSize);
     ScaleFontsForSize(oldSize, newSize);
 
-    if (!::IsZoomed(m_hWnd))
-    {
-        const int oldWidth = windowRect.right - windowRect.left;
-        const int oldHeight = windowRect.bottom - windowRect.top;
-        int newWidth = MulDiv(oldWidth, (int)newSize, (int)oldSize);
-        int newHeight = MulDiv(oldHeight, (int)newSize, (int)oldSize);
-        // Keep the top-left corner fixed where possible so changing the font
-        // size does not make the window jump around the screen.
-        int newLeft = windowRect.left;
-        int newTop = windowRect.top;
-
-        MONITORINFO monitorInfo = { sizeof(monitorInfo) };
-        HMONITOR hMonitor = ::MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST);
-        if (hMonitor && ::GetMonitorInfo(hMonitor, &monitorInfo))
-        {
-            const int workWidth = monitorInfo.rcWork.right - monitorInfo.rcWork.left;
-            const int workHeight = monitorInfo.rcWork.bottom - monitorInfo.rcWork.top;
-            if (newWidth > workWidth)
-                newWidth = workWidth;
-            if (newHeight > workHeight)
-                newHeight = workHeight;
-
-            if (newLeft + newWidth > monitorInfo.rcWork.right)
-                newLeft = monitorInfo.rcWork.right - newWidth;
-            if (newTop + newHeight > monitorInfo.rcWork.bottom)
-                newTop = monitorInfo.rcWork.bottom - newHeight;
-            if (newLeft < monitorInfo.rcWork.left)
-                newLeft = monitorInfo.rcWork.left;
-            if (newTop < monitorInfo.rcWork.top)
-                newTop = monitorInfo.rcWork.top;
-        }
-
-        // WM_SIZE is skipped while m_bInFontSizeChange is set. The controls
-        // were already scaled above; DlgResize_Init recaptures the baseline.
-        if (m_ptMinTrackSize.x != -1)
-            m_ptMinTrackSize.x = MulDiv(m_ptMinTrackSize.x, (int)newSize, (int)oldSize);
-        if (m_ptMinTrackSize.y != -1)
-            m_ptMinTrackSize.y = MulDiv(m_ptMinTrackSize.y, (int)newSize, (int)oldSize);
-        ::SetWindowPos(m_hWnd, NULL, newLeft, newTop, newWidth, newHeight,
-            SWP_NOZORDER | SWP_NOACTIVATE);
-    }
+    // WM_SIZE is skipped while m_bInFontSizeChange is set. The controls
+    // were already scaled above; DlgResize_Init recaptures the baseline.
+    if (m_ptMinTrackSize.x != -1)
+        m_ptMinTrackSize.x = MulDiv(m_ptMinTrackSize.x, (int)newSize, (int)oldSize);
+    if (m_ptMinTrackSize.y != -1)
+        m_ptMinTrackSize.y = MulDiv(m_ptMinTrackSize.y, (int)newSize, (int)oldSize);
+    ::SetWindowPos(m_hWnd, NULL, newLeft, newTop, newWidth, newHeight,
+        SWP_NOZORDER | SWP_NOACTIVATE);
 
     FitTextControls(m_hWnd, m_dpi);
     DlgResize_Init();
@@ -650,6 +670,9 @@ void CMainDlg::ApplyFontSize(UINT newSize)
     EnsureListColumnsFitHeaders(m_ListView, m_dpi);
     EnsureListColumnsFitHeaders(m_StatsView, m_dpi);
     UpdateStatusImages(MulDiv((int)m_dpi, (int)newSize, (int)kDefaultFontSize));
+
+    if (wasMaximized)
+        ::ShowWindow(m_hWnd, SW_MAXIMIZE);
 }
 
 void CMainDlg::ScaleFontsForSize(UINT oldSize, UINT newSize)
