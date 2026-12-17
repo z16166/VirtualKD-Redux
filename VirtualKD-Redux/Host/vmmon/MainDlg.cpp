@@ -62,6 +62,20 @@ static int ScaleForDpi(int value, UINT dpi)
     return MulDiv(value, (int)dpi, 96);
 }
 
+static void ScaleListColumns(CListViewCtrl &list, UINT oldDpi, UINT newDpi)
+{
+    CHeaderCtrl header = list.GetHeader();
+    if (!header.IsWindow())
+        return;
+
+    for (int i = 0; i < header.GetItemCount(); i++)
+    {
+        int width = list.GetColumnWidth(i);
+        if (width > 0)
+            list.SetColumnWidth(i, MulDiv(width, (int)newDpi, (int)oldDpi));
+    }
+}
+
 static BOOL IsWindbgPreviewInstalled()
 {
     return File::Exists(strWindbgPreviewStorePath);
@@ -238,11 +252,8 @@ LRESULT CMainDlg::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam
     m_ListView.AddColumn(_T("Poll rate"), 9);
 
     UINT dpi = GetWindowDpi(m_hWnd);
-    m_ImageList.Create(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), ILC_COLOR4 | ILC_MASK, 4, 0);
-    m_ImageList.AddIcon(LoadIcon(_Module.GetResourceInstance(), MAKEINTRESOURCE(IDI_GREY)));
-    m_ImageList.AddIcon(LoadIcon(_Module.GetResourceInstance(), MAKEINTRESOURCE(IDI_YELLOW)));
-    m_ImageList.AddIcon(LoadIcon(_Module.GetResourceInstance(), MAKEINTRESOURCE(IDI_GREEN)));
-    m_ImageList.AddIcon(LoadIcon(_Module.GetResourceInstance(), MAKEINTRESOURCE(IDI_RED)));
+    m_dpi = dpi;
+    UpdateStatusImages(dpi);
 
     m_ListView.SetExtendedListViewStyle(LVS_EX_FULLROWSELECT);
     m_ListView.ModifyStyle(0, LVS_SINGLESEL);
@@ -253,8 +264,6 @@ LRESULT CMainDlg::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam
     m_ListView.SetColumnWidth(3, ScaleForDpi(40, dpi));
     m_ListView.SetColumnWidth(4, ScaleForDpi(100, dpi));
     m_ListView.SetColumnWidth(5, ScaleForDpi(70, dpi));
-
-    m_ListView.SetImageList(m_ImageList, LVSIL_SMALL);
 
     SendDlgItemMessage(IDC_STARTDBG, BM_SETCHECK, m_Params.AutoInvokeDebugger ? BST_CHECKED : 0, 0);
     SendDlgItemMessage(IDC_STOPDBG, BM_SETCHECK, m_Params.AutoCloseDebugger ? BST_CHECKED : 0, 0);
@@ -314,9 +323,13 @@ LRESULT CMainDlg::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam
 
     SetTimer(0, 200);
 
-    CFont font((HFONT)GetStockObject(SYSTEM_FONT));
     LOGFONT logFont;
-    font.GetLogFont(logFont);
+    HFONT hBaseFont = (HFONT)SendMessage(WM_GETFONT, 0, 0);
+    if (!hBaseFont || !GetObject(hBaseFont, sizeof(logFont), &logFont))
+    {
+        CFont font((HFONT)GetStockObject(SYSTEM_FONT));
+        font.GetLogFont(logFont);
+    }
     _tcsncpy(logFont.lfFaceName, _T("Courier New"), __countof(logFont.lfFaceName));
     HFONT hFont = CreateFontIndirect(&logFont);
     GetDlgItem(IDC_EDIT1).SetFont(hFont, TRUE);
@@ -360,6 +373,53 @@ LRESULT CMainDlg::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam
     }
 
     return bHandled = FALSE;
+}
+
+LRESULT CMainDlg::OnDpiChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+{
+    bHandled = TRUE;
+
+    const UINT oldDpi = m_dpi;
+    const UINT newDpi = LOWORD(wParam);
+    if (!newDpi || newDpi == oldDpi)
+        return 0;
+
+    // _WTL_DPI_SUPPORT: CDialogResize re-lays out the controls using its
+    // DPI-normalized baseline. The dialog manager has already resized the
+    // dialog and updated the control fonts in Per-Monitor V2.
+    CDialogResize<CMainDlg>::OnDpiChanged(uMsg, wParam, lParam, bHandled);
+
+    // Columns and image lists are not managed by the dialog manager.
+    ScaleListColumns(m_ListView, oldDpi, newDpi);
+    ScaleListColumns(m_StatsView, oldDpi, newDpi);
+    UpdateStatusImages(newDpi);
+
+    m_dpi = newDpi;
+    return 0;
+}
+
+void CMainDlg::UpdateStatusImages(UINT dpi)
+{
+    const int cx = ScaleForDpi(16, dpi);
+    const int cy = ScaleForDpi(16, dpi);
+
+    m_ListView.SetImageList(NULL, LVSIL_SMALL);
+    m_ImageList.Destroy();
+    m_ImageList.Create(cx, cy, ILC_COLOR4 | ILC_MASK, 4, 0);
+
+    static const UINT iconIds[] = { IDI_GREY, IDI_YELLOW, IDI_GREEN, IDI_RED };
+    for (UINT iconId : iconIds)
+    {
+        HICON hIcon = (HICON)LoadImage(_Module.GetResourceInstance(), MAKEINTRESOURCE(iconId),
+            IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR);
+        if (hIcon)
+        {
+            m_ImageList.AddIcon(hIcon);
+            DestroyIcon(hIcon);
+        }
+    }
+
+    m_ListView.SetImageList(m_ImageList, LVSIL_SMALL);
 }
 
 void CMainDlg::UpdateParamControls()

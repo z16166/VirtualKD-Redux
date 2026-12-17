@@ -17,8 +17,9 @@
 
 CAppModule _Module;
 
-// Opt in to system DPI awareness before creating any windows. Without this,
-// the dialog is bitmap-scaled by Windows when the display scaling is not 100%.
+// Opt in to per-monitor DPI awareness v2 before creating any windows. Without
+// this, the dialog is bitmap-scaled by Windows when the display scaling is not
+// 100%. Fall back to older awareness modes on older Windows versions.
 static void EnableDpiAwareness()
 {
     typedef BOOL (WINAPI *PFNSetProcessDpiAwarenessContext)(HANDLE);
@@ -32,9 +33,11 @@ static void EnableDpiAwareness()
         GetProcAddress(hUser32, "SetProcessDpiAwarenessContext"));
     if (pSetProcessDpiAwarenessContext)
     {
-        // DPI_AWARENESS_CONTEXT_SYSTEM_AWARE (the SDK declarations are hidden
-        // because the project still defines WINVER as Windows XP).
-        if (pSetProcessDpiAwarenessContext(reinterpret_cast<HANDLE>(static_cast<INT_PTR>(-2))))
+        if (pSetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+            return;
+        if (pSetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE))
+            return;
+        if (pSetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE))
             return;
     }
 
