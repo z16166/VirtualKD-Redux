@@ -39,14 +39,24 @@ PatchInfoDatabase::~PatchInfoDatabase()
 
 }
 
-void PatchInfoDatabase::AddBuiltInRecords()
+static const std::vector<PatchInfoRecord> &GetBuiltInRecords()
 {
     static const std::vector<PatchInfoRecord> vecRecords = {
+        // vmware-vmx.exe 26.0.1 build-25688693 (Workstation 26.0.1), 64-bit
+        // Dispatcher table at RVA 0x1492640. The table contains 102 40-byte records;
+        // within a record, byte 36 is Enabled and bytes 37/38 are the policy/auth
+        // flags handled by RPCTableManager::DoPatch (see tablemgr.h).
+        // TimeStamp, FileSize, FirstSectionSize, DispatcherTableOffset, EntryCount
+        {1787026638u, 22969264u, 10700599u, 0x1492640u, 102},
         // vmware-vmx.exe 15.5.0 build-14665864
         // {1568685315,16754096,8153517,14297256,110}
     };
+    return vecRecords;
+}
 
-    for (const PatchInfoRecord& rec : vecRecords)
+void PatchInfoDatabase::AddBuiltInRecords()
+{
+    for (const PatchInfoRecord& rec : GetBuiltInRecords())
     {
         bool found = false;
 
@@ -64,7 +74,42 @@ void PatchInfoDatabase::AddBuiltInRecords()
         {
             m_Records.Add(rec);
         }
+        else
+        {
+            // A .vmpatch file written by an older build may contain a stale entry count
+            // (the old scanner stored lastIndex instead of lastIndex+1). Built-in data
+            // for a known EXE wins so that the whole table, including the last record,
+            // is used.
+            for (size_t i = 0; i < m_Records.Count(); i++)
+            {
+                if (m_Records[i].FileSize == rec.FileSize &&
+                    m_Records[i].TimeStamp == rec.TimeStamp &&
+                    m_Records[i].FirstSectionSize == rec.FirstSectionSize)
+                {
+                    m_Records[i] = rec;
+                    break;
+                }
+            }
+        }
     }
+}
+
+bool PatchInfoDatabase::FindBuiltInRecord(void *pPEHeader, PatchInfoRecord &record)
+{
+    PatchInfoRecord curmod;
+    if (!QueryLoadedImage(pPEHeader, curmod))
+        return false;
+    for (const PatchInfoRecord& rec : GetBuiltInRecords())
+    {
+        if (rec.FileSize == curmod.FileSize &&
+            rec.TimeStamp == curmod.TimeStamp &&
+            rec.FirstSectionSize == curmod.FirstSectionSize)
+        {
+            record = rec;
+            return true;
+        }
+    }
+    return false;
 }
 
 bool PatchInfoDatabase::QueryLoadedImage(void *pPEHeader, PatchInfoRecord &rec)
@@ -377,7 +422,10 @@ bool RPCTableManager<Record_T>::ScanPotentialRPCTable(void *pAddr,
     if (pFirst >= pLast)
         return false;
     info.pAddr = pFirst;
-    info.EntryCount = (unsigned)(pLast - pFirst);
+    // pLast points at the last valid record, not one past it. The old code stored
+    // (pLast - pFirst), so InstallHandler's pFirst + EntryCount range omitted the final
+    // record. VMWare 26.0.1 uses all 102 records (the last one used to be dropped).
+    info.EntryCount = (unsigned)(pLast - pFirst) + 1;
     info.UsedEntries = info.FreeEntries = 0;
     for (pRec = pFirst; pRec <= pLast; pRec++)
     {
@@ -496,7 +544,14 @@ bool RPCTableManager<Record_T>::InstallHandler(const char *pszPrefix, size_t pre
         g_pReporter->LogLineIfEnabled(_T("*************************************************************************************\r\n"));
         g_pReporter->LogLineIfEnabled(_T("Searching patch database for information about current executable...\r\n"));
     }
-    if (m_Params.DisablePatchDatabase || !m_Database.FindRecord(lpMainExe, rec) || !rec.DispatcherTableOffset)
+    // DisablePatchDatabase is enabled by default. It must only disable the on-disk
+    // .vmpatch cache (which can be stale across VMWare updates), not the records shipped
+    // with this DLL. Without this, a known build still pays for the full 30MB scan after
+    // MinRunTimeBeforePatch, which is too late for the guest's one-shot boot handshake.
+    bool foundRecord = m_Database.FindBuiltInRecord(lpMainExe, rec);
+    if (!foundRecord && !m_Params.DisablePatchDatabase)
+        foundRecord = m_Database.FindRecord(lpMainExe, rec);
+    if (!foundRecord || !rec.DispatcherTableOffset)
     {
         if (s_EnableLogging && (g_pReporter->GetStatusPointer()->DebugLevel >= DebugLevelTracePatching))
             g_pReporter->LogLineIfEnabled(_T("No information found.\r\n"));

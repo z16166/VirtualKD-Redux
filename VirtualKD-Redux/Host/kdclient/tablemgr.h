@@ -44,6 +44,9 @@ public:
         \return The function returns <b>true</b> if the record was found in the database.
     */
     bool FindRecord(void *pPEHeader, PatchInfoRecord &record);
+    //! Looks up a record bundled with this build. These records are trusted even when
+    //! the on-disk .vmpatch cache is disabled (the default configuration).
+    bool FindBuiltInRecord(void *pPEHeader, PatchInfoRecord &record);
     bool AddRecord(void *pPEHeader, LPVOID lpDispatcherTable, unsigned EntryCount);
 };
 
@@ -74,8 +77,40 @@ struct RPCHandlerRecord_15_5
     void *pUnused;
     char *pCommandPrefix;
     unsigned CommandPrefixLength;
+    // VMWARE-VMX 26.0.1 (Workstation 26) keeps the 40-byte record layout, but uses the
+    // three bytes that used to be padding after 'Enabled'. Verified against the dispatch
+    // code in sub_1400EC630:
+    //   byte 36 (Enabled)          - entry is considered at all
+    //   byte 37 (DisabledByPolicy) - non-zero makes the dispatcher answer "Unknown command"
+    //   byte 38 (RequiresAuth)     - non-zero requires a privileged RPC channel
+    //   byte 39                    - unknown/padding (zero on all observed entries)
+    // The old code only knew about byte 36 and left 37..39 untouched when reusing a free
+    // slot. Explicitly zero them below: a slot that previously held a restricted command
+    // would otherwise keep its flags and our handler would never be called.
     bool Enabled;
+    bool DisabledByPolicy;
+    bool RequiresAuth;
+    bool Reserved;
 };
+static_assert(sizeof(RPCHandlerRecord_15_5) == 40, "Unexpected RPC record size");
+static_assert(offsetof(RPCHandlerRecord_15_5, Enabled) == 36, "Unexpected Enabled offset");
+static_assert(offsetof(RPCHandlerRecord_15_5, DisabledByPolicy) == 37, "Unexpected DisabledByPolicy offset");
+static_assert(offsetof(RPCHandlerRecord_15_5, RequiresAuth) == 38, "Unexpected RequiresAuth offset");
+
+// The legacy layout ends after the Enabled flag and has no equivalent fields. Keep the
+// patching template usable with both record types without changing the legacy size.
+template <class Record_T>
+inline void ClearOptionalRPCFlags(Record_T *)
+{
+}
+
+inline void ClearOptionalRPCFlags(RPCHandlerRecord_15_5 *pEntry)
+{
+    pEntry->DisabledByPolicy = false;
+    pEntry->RequiresAuth = false;
+    pEntry->Reserved = false;
+}
+
 #pragma endregion
 
 
@@ -243,6 +278,10 @@ private:
         pEntry->CommandPrefixLength = (unsigned)prefixLen;
         pEntry->pHandler = pHandler;
         pEntry->pHandlerContext = pContext;
+        // Newer VMWare versions keep meaningful policy/auth flags where the older layout
+        // had padding. They are ignored by older versions. Clear them for the new layout:
+        // free slots are not guaranteed to be zeroed.
+        ClearOptionalRPCFlags(pEntry);
         pEntry->Enabled = true;
         m_pPatchedEntry = pEntry;
         m_PatchedEntryCopy = *pEntry;
