@@ -591,16 +591,22 @@ void CMainDlg::ApplyFontSize(UINT newSize)
 
     const UINT oldSize = m_fontSize;
     const bool wasMaximized = ::IsZoomed(m_hWnd) != FALSE;
-    if (wasMaximized)
-    {
-        // Scale from the normal (restored) window rectangle. Otherwise the
-        // controls grow inside the unchanged maximized client area and the
-        // right/bottom controls (including this dropdown) go out of reach.
-        ::ShowWindow(m_hWnd, SW_RESTORE);
-    }
 
     RECT windowRect = {};
-    ::GetWindowRect(m_hWnd, &windowRect);
+    WINDOWPLACEMENT placement = { sizeof(placement) };
+    if (wasMaximized)
+    {
+        // Work from the restored size without actually restoring the window.
+        // Restoring and re-maximizing would visibly resize/flash the window.
+        if (!::GetWindowPlacement(m_hWnd, &placement))
+            return;
+        windowRect = placement.rcNormalPosition;
+    }
+    else
+    {
+        ::GetWindowRect(m_hWnd, &windowRect);
+    }
+
     const int oldWidth = windowRect.right - windowRect.left;
     const int oldHeight = windowRect.bottom - windowRect.top;
     int newWidth = MulDiv(oldWidth, (int)newSize, (int)oldSize);
@@ -616,9 +622,9 @@ void CMainDlg::ApplyFontSize(UINT newSize)
         const int workHeight = monitorInfo.rcWork.bottom - monitorInfo.rcWork.top;
         if (newWidth > workWidth || newHeight > workHeight)
         {
-            // Refuse a size that would make the window larger than the usable
-            // monitor area. Otherwise controls could end up outside the window
-            // and the font-size dropdown itself would become unreachable.
+            // Refuse a size that would make the restored window larger than the
+            // usable monitor area. Otherwise controls could end up outside the
+            // window and the font-size dropdown itself would become unreachable.
             const int count = (int)SendDlgItemMessage(IDC_FONTSIZE, CB_GETCOUNT, 0, 0);
             for (int i = 0; i < count; i++)
             {
@@ -629,8 +635,6 @@ void CMainDlg::ApplyFontSize(UINT newSize)
                 }
             }
             ::MessageBeep(MB_ICONWARNING);
-            if (wasMaximized)
-                ::ShowWindow(m_hWnd, SW_MAXIMIZE);
             return;
         }
 
@@ -649,20 +653,101 @@ void CMainDlg::ApplyFontSize(UINT newSize)
     m_bInFontSizeChange = true;
     m_fontSize = newSize;
 
-    ScaleChildWindows(m_hWnd, oldSize, newSize);
-    ScaleFontsForSize(oldSize, newSize);
+    if (!wasMaximized)
+    {
+        ScaleChildWindows(m_hWnd, oldSize, newSize);
+        ScaleFontsForSize(oldSize, newSize);
 
-    // WM_SIZE is skipped while m_bInFontSizeChange is set. The controls
-    // were already scaled above; DlgResize_Init recaptures the baseline.
-    if (m_ptMinTrackSize.x != -1)
-        m_ptMinTrackSize.x = MulDiv(m_ptMinTrackSize.x, (int)newSize, (int)oldSize);
-    if (m_ptMinTrackSize.y != -1)
-        m_ptMinTrackSize.y = MulDiv(m_ptMinTrackSize.y, (int)newSize, (int)oldSize);
-    ::SetWindowPos(m_hWnd, NULL, newLeft, newTop, newWidth, newHeight,
-        SWP_NOZORDER | SWP_NOACTIVATE);
+        if (m_ptMinTrackSize.x != -1)
+            m_ptMinTrackSize.x = MulDiv(m_ptMinTrackSize.x, (int)newSize, (int)oldSize);
+        if (m_ptMinTrackSize.y != -1)
+            m_ptMinTrackSize.y = MulDiv(m_ptMinTrackSize.y, (int)newSize, (int)oldSize);
+        ::SetWindowPos(m_hWnd, NULL, newLeft, newTop, newWidth, newHeight,
+            SWP_NOZORDER | SWP_NOACTIVATE);
 
-    FitTextControls(m_hWnd, m_dpi);
-    DlgResize_Init();
+        FitTextControls(m_hWnd, m_dpi);
+        DlgResize_Init();
+    }
+    else
+    {
+        ScaleFontsForSize(oldSize, newSize);
+
+        // Keep `m_uDPI` at the real monitor DPI and scale CDialogResize's
+        // normalized 96-DPI baseline instead. The maximized window itself is
+        // not resized or restored, so there is no visible state change.
+        for (int i = 0; i < m_arrData.GetSize(); i++)
+        {
+            RECT &rect = m_arrData[i].m_rect;
+            rect.left = MulDiv(rect.left, (int)newSize, (int)oldSize);
+            rect.top = MulDiv(rect.top, (int)newSize, (int)oldSize);
+            rect.right = MulDiv(rect.right, (int)newSize, (int)oldSize);
+            rect.bottom = MulDiv(rect.bottom, (int)newSize, (int)oldSize);
+        }
+        m_sizeDialog.cx = MulDiv(m_sizeDialog.cx, (int)newSize, (int)oldSize);
+        m_sizeDialog.cy = MulDiv(m_sizeDialog.cy, (int)newSize, (int)oldSize);
+        if (m_ptMinTrackSize.x != -1)
+            m_ptMinTrackSize.x = MulDiv(m_ptMinTrackSize.x, (int)newSize, (int)oldSize);
+        if (m_ptMinTrackSize.y != -1)
+            m_ptMinTrackSize.y = MulDiv(m_ptMinTrackSize.y, (int)newSize, (int)oldSize);
+
+        // CDialogResize leaves a control's X rectangle untouched when it has
+        // no horizontal MOVE/SIZE/CENTER flag (check boxes, static labels).
+        // Apply the scaled baseline to those dimensions explicitly first.
+        for (int i = 0; i < m_arrData.GetSize(); i++)
+        {
+            const _AtlDlgResizeData &entry = m_arrData[i];
+            HWND hWndChild = GetDlgItem(entry.m_nCtlID);
+            if (!hWndChild)
+                continue;
+            RECT rect;
+            if (!::GetWindowRect(hWndChild, &rect))
+                continue;
+            ::MapWindowPoints(NULL, m_hWnd, (LPPOINT)&rect, 2);
+            bool changed = false;
+            if (!(entry.m_dwResizeFlags & (DLSZ_SIZE_X | DLSZ_MOVE_X | DLSZ_CENTER_X)))
+            {
+                rect.left = _DPI(entry.m_rect.left);
+                rect.right = _DPI(entry.m_rect.right);
+                changed = true;
+            }
+            if (!(entry.m_dwResizeFlags & (DLSZ_SIZE_Y | DLSZ_MOVE_Y | DLSZ_CENTER_Y)))
+            {
+                rect.top = _DPI(entry.m_rect.top);
+                rect.bottom = _DPI(entry.m_rect.bottom);
+                changed = true;
+            }
+            if (changed)
+                ::SetWindowPos(hWndChild, NULL, rect.left, rect.top, rect.right - rect.left,
+                    rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+
+        RECT client;
+        ::GetClientRect(m_hWnd, &client);
+        DlgResize_UpdateLayout(client.right, client.bottom);
+        FitTextControls(m_hWnd, m_dpi);
+
+        // FitTextControls may widen fixed-size controls (no X flags). Store
+        // those final widths back into the normalized baseline so future
+        // un-maximize/DPI changes use the corrected geometry.
+        for (int i = 0; i < m_arrData.GetSize(); i++)
+        {
+            _AtlDlgResizeData &entry = m_arrData[i];
+            if (entry.m_dwResizeFlags & (DLSZ_SIZE_X | DLSZ_MOVE_X | DLSZ_CENTER_X))
+                continue;
+            HWND hWndChild = GetDlgItem(entry.m_nCtlID);
+            RECT rect;
+            if (!hWndChild || !::GetWindowRect(hWndChild, &rect))
+                continue;
+            ::MapWindowPoints(NULL, m_hWnd, (LPPOINT)&rect, 2);
+            entry.m_rect.left = MulDiv(rect.left, 96, (int)m_uDPI);
+            entry.m_rect.right = MulDiv(rect.right, 96, (int)m_uDPI);
+        }
+
+        // The next ShowWindow(SW_RESTORE) should use the new font-size layout.
+        placement.rcNormalPosition = RECT{ newLeft, newTop, newLeft + newWidth, newTop + newHeight };
+        ::SetWindowPlacement(m_hWnd, &placement);
+    }
+
     m_bInFontSizeChange = false;
 
     ScaleListColumns(m_ListView, oldSize, newSize);
@@ -670,9 +755,6 @@ void CMainDlg::ApplyFontSize(UINT newSize)
     EnsureListColumnsFitHeaders(m_ListView, m_dpi);
     EnsureListColumnsFitHeaders(m_StatsView, m_dpi);
     UpdateStatusImages(MulDiv((int)m_dpi, (int)newSize, (int)kDefaultFontSize));
-
-    if (wasMaximized)
-        ::ShowWindow(m_hWnd, SW_MAXIMIZE);
 }
 
 void CMainDlg::ScaleFontsForSize(UINT oldSize, UINT newSize)
