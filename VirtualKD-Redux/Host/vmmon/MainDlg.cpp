@@ -464,12 +464,11 @@ LRESULT CMainDlg::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam
     m_ListView.SetExtendedListViewStyle(LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     m_ListView.ModifyStyle(0, LVS_SINGLESEL);
 
-    m_ListView.SetColumnWidth(0, ScaleForDpi(60, dpi));
-    m_ListView.SetColumnWidth(1, ScaleForDpi(100, dpi));
-    m_ListView.SetColumnWidth(2, ScaleForDpi(60, dpi));
-    m_ListView.SetColumnWidth(3, ScaleForDpi(40, dpi));
-    m_ListView.SetColumnWidth(4, ScaleForDpi(100, dpi));
-    m_ListView.SetColumnWidth(5, ScaleForDpi(70, dpi));
+    // Leave enough room for the longest common values at the default 11pt
+    // font (e.g. "00:13:42", "kd_Windows_10_x64", packets "25192/3827").
+    static const int defaultColumnWidths[] = { 70, 120, 85, 50, 150, 105, 70, 50, 85, 75 };
+    for (int i = 0; i < _countof(defaultColumnWidths); i++)
+        m_ListView.SetColumnWidth(i, ScaleForDpi(defaultColumnWidths[i], dpi));
 
     SendDlgItemMessage(IDC_STARTDBG, BM_SETCHECK, m_Params.AutoInvokeDebugger ? BST_CHECKED : 0, 0);
     SendDlgItemMessage(IDC_STOPDBG, BM_SETCHECK, m_Params.AutoCloseDebugger ? BST_CHECKED : 0, 0);
