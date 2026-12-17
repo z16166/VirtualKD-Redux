@@ -17,6 +17,34 @@
 
 CAppModule _Module;
 
+// Opt in to system DPI awareness before creating any windows. Without this,
+// the dialog is bitmap-scaled by Windows when the display scaling is not 100%.
+static void EnableDpiAwareness()
+{
+    typedef BOOL (WINAPI *PFNSetProcessDpiAwarenessContext)(HANDLE);
+    typedef BOOL (WINAPI *PFNSetProcessDPIAware)();
+
+    HMODULE hUser32 = GetModuleHandleW(L"user32.dll");
+    if (!hUser32)
+        return;
+
+    auto pSetProcessDpiAwarenessContext = reinterpret_cast<PFNSetProcessDpiAwarenessContext>(
+        GetProcAddress(hUser32, "SetProcessDpiAwarenessContext"));
+    if (pSetProcessDpiAwarenessContext)
+    {
+        // DPI_AWARENESS_CONTEXT_SYSTEM_AWARE (the SDK declarations are hidden
+        // because the project still defines WINVER as Windows XP).
+        if (pSetProcessDpiAwarenessContext(reinterpret_cast<HANDLE>(static_cast<INT_PTR>(-2))))
+            return;
+    }
+
+    // Fallback for Windows versions predating SetProcessDpiAwarenessContext.
+    auto pSetProcessDPIAware = reinterpret_cast<PFNSetProcessDPIAware>(
+        GetProcAddress(hUser32, "SetProcessDPIAware"));
+    if (pSetProcessDPIAware)
+        pSetProcessDPIAware();
+}
+
 // Writes the initial configuration if needed. We have to do it here since we are elevated.
 // The process with kdclient loaded in it might not have the permissions to write.
 static void CreateRegConfig()
@@ -44,6 +72,8 @@ static void CreateRegConfig()
 
 int WINAPI _tWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, LPTSTR /*lpstrCmdLine*/, int /*nCmdShow*/)
 {
+    EnableDpiAwareness();
+
     LPCWSTR szMutexName = L"Global\\virtualkd_redux_vmmon";
     HANDLE hMutex = CreateMutexW(NULL, TRUE, szMutexName);
     if (hMutex)

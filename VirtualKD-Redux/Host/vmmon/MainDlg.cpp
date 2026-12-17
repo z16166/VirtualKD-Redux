@@ -32,6 +32,36 @@ using namespace BazisLib;
 
 static const String strWindbgPreviewStorePath = Path::GetSpecialDirectoryLocation(Win32::SpecialDirFromCSIDL(CSIDL_LOCAL_APPDATA)) + String(L"\\Microsoft\\WindowsApps\\WinDbgX.exe");
 
+static UINT GetWindowDpi(HWND hWnd)
+{
+    typedef UINT (WINAPI *PFNGetDpiForWindow)(HWND);
+
+    HMODULE hUser32 = GetModuleHandleW(L"user32.dll");
+    if (hUser32)
+    {
+        auto pGetDpiForWindow = reinterpret_cast<PFNGetDpiForWindow>(
+            GetProcAddress(hUser32, "GetDpiForWindow"));
+        if (pGetDpiForWindow)
+        {
+            UINT dpi = pGetDpiForWindow(hWnd);
+            if (dpi)
+                return dpi;
+        }
+    }
+
+    HDC hDC = GetDC(hWnd);
+    if (!hDC)
+        return 96;
+    UINT dpi = (UINT)GetDeviceCaps(hDC, LOGPIXELSX);
+    ReleaseDC(hWnd, hDC);
+    return dpi ? dpi : 96;
+}
+
+static int ScaleForDpi(int value, UINT dpi)
+{
+    return MulDiv(value, (int)dpi, 96);
+}
+
 static BOOL IsWindbgPreviewInstalled()
 {
     return File::Exists(strWindbgPreviewStorePath);
@@ -207,7 +237,8 @@ LRESULT CMainDlg::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam
     m_ListView.AddColumn(_T("Debugger"), 8);
     m_ListView.AddColumn(_T("Poll rate"), 9);
 
-    m_ImageList.Create(16, 16, ILC_COLOR4 | ILC_MASK, 4, 0);
+    UINT dpi = GetWindowDpi(m_hWnd);
+    m_ImageList.Create(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), ILC_COLOR4 | ILC_MASK, 4, 0);
     m_ImageList.AddIcon(LoadIcon(_Module.GetResourceInstance(), MAKEINTRESOURCE(IDI_GREY)));
     m_ImageList.AddIcon(LoadIcon(_Module.GetResourceInstance(), MAKEINTRESOURCE(IDI_YELLOW)));
     m_ImageList.AddIcon(LoadIcon(_Module.GetResourceInstance(), MAKEINTRESOURCE(IDI_GREEN)));
@@ -216,12 +247,12 @@ LRESULT CMainDlg::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam
     m_ListView.SetExtendedListViewStyle(LVS_EX_FULLROWSELECT);
     m_ListView.ModifyStyle(0, LVS_SINGLESEL);
 
-    m_ListView.SetColumnWidth(0, 60);
-    m_ListView.SetColumnWidth(1, 100);
-    m_ListView.SetColumnWidth(2, 60);
-    m_ListView.SetColumnWidth(3, 40);
-    m_ListView.SetColumnWidth(4, 100);
-    m_ListView.SetColumnWidth(5, 70);
+    m_ListView.SetColumnWidth(0, ScaleForDpi(60, dpi));
+    m_ListView.SetColumnWidth(1, ScaleForDpi(100, dpi));
+    m_ListView.SetColumnWidth(2, ScaleForDpi(60, dpi));
+    m_ListView.SetColumnWidth(3, ScaleForDpi(40, dpi));
+    m_ListView.SetColumnWidth(4, ScaleForDpi(100, dpi));
+    m_ListView.SetColumnWidth(5, ScaleForDpi(70, dpi));
 
     m_ListView.SetImageList(m_ImageList, LVSIL_SMALL);
 
@@ -312,8 +343,8 @@ LRESULT CMainDlg::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam
     m_StatsView.InsertItem(i++, _T("CPU usage"));
     m_StatsView.InsertItem(i++, _T("Avg. CPU usage"));
 
-    m_StatsView.SetColumnWidth(0, 100);
-    m_StatsView.SetColumnWidth(1, 65);
+    m_StatsView.SetColumnWidth(0, ScaleForDpi(100, dpi));
+    m_StatsView.SetColumnWidth(1, ScaleForDpi(65, dpi));
 
 #ifdef KDVMWARE_USE_PROXY
     SetWindowText(_T("Virtual Machine monitor (proxy mode)"));
