@@ -211,6 +211,63 @@ static void EnsureListColumnsFitHeaders(CListViewCtrl &list, UINT dpi)
     ::ReleaseDC(header.m_hWnd, hDC);
 }
 
+static void FitStatsColumnsToContent(CListViewCtrl &list, UINT dpi)
+{
+    if (!list.IsWindow())
+        return;
+
+    HDC hDC = ::GetDC(list.m_hWnd);
+    if (!hDC)
+        return;
+    HFONT hFont = (HFONT)::SendMessage(list.m_hWnd, WM_GETFONT, 0, 0);
+    HGDIOBJ hOldFont = hFont ? ::SelectObject(hDC, hFont) : NULL;
+
+    int maxContentWidth[2] = {};
+    wchar_t text[512];
+    for (int column = 0; column < 2; column++)
+    {
+        LVCOLUMNW columnInfo = {};
+        columnInfo.mask = LVCF_TEXT;
+        columnInfo.pszText = text;
+        columnInfo.cchTextMax = _countof(text);
+        text[0] = 0;
+        if (::SendMessage(list.m_hWnd, LVM_GETCOLUMNW, column, (LPARAM)&columnInfo))
+        {
+            SIZE size = {};
+            if (::GetTextExtentPoint32W(hDC, text, (int)wcslen(text), &size))
+                maxContentWidth[column] = size.cx;
+        }
+        for (int i = 0; i < list.GetItemCount(); i++)
+        {
+            text[0] = 0;
+            if (!list.GetItemText(i, column, text, _countof(text)))
+                continue;
+            SIZE size = {};
+            if (::GetTextExtentPoint32W(hDC, text, (int)wcslen(text), &size) && size.cx > maxContentWidth[column])
+                maxContentWidth[column] = size.cx;
+        }
+    }
+
+    if (hOldFont)
+        ::SelectObject(hDC, hOldFont);
+    ::ReleaseDC(list.m_hWnd, hDC);
+
+    const int padding = ScaleForDpi(12, dpi);
+    const int parameterWidth = maxContentWidth[0] + padding;
+    RECT client;
+    if (!list.GetClientRect(&client))
+        return;
+    const int clientWidth = client.right - client.left;
+    if (clientWidth <= padding)
+        return;
+
+    list.SetColumnWidth(0, parameterWidth);
+    // Leave a small safety margin: a column sum exactly equal to the list
+    // client width can still trigger a one-pixel horizontal scrollbar.
+    const int valueWidth = clientWidth - parameterWidth - ScaleForDpi(4, dpi);
+    list.SetColumnWidth(1, valueWidth > 0 ? valueWidth : 0);
+}
+
 static BOOL IsWindbgPreviewInstalled()
 {
     return File::Exists(strWindbgPreviewStorePath);
@@ -505,8 +562,7 @@ LRESULT CMainDlg::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam
     m_StatsView.InsertItem(i++, _T("CPU usage"));
     m_StatsView.InsertItem(i++, _T("Avg. CPU usage"));
 
-    m_StatsView.SetColumnWidth(0, ScaleForDpi(100, dpi));
-    m_StatsView.SetColumnWidth(1, ScaleForDpi(65, dpi));
+    FitStatsColumnsToContent(m_StatsView, dpi);
 
 #ifdef KDVMWARE_USE_PROXY
     SetWindowText(_T("Virtual Machine monitor (proxy mode)"));
@@ -557,6 +613,7 @@ LRESULT CMainDlg::OnDpiChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bH
     // Columns and image lists are not managed by the dialog manager.
     ScaleListColumns(m_ListView, oldDpi, newDpi);
     ScaleListColumns(m_StatsView, oldDpi, newDpi);
+    FitStatsColumnsToContent(m_StatsView, newDpi);
     UpdateStatusImages(MulDiv((int)newDpi, (int)m_fontSize, (int)kDefaultFontSize));
 
     return 0;
@@ -716,7 +773,7 @@ void CMainDlg::ApplyFontFace(const std::wstring &faceName)
 
     FitTextControls(m_hWnd, m_dpi);
     EnsureListColumnsFitHeaders(m_ListView, m_dpi);
-    EnsureListColumnsFitHeaders(m_StatsView, m_dpi);
+    FitStatsColumnsToContent(m_StatsView, m_dpi);
 
     if (!::IsZoomed(m_hWnd))
     {
@@ -913,7 +970,7 @@ void CMainDlg::ApplyFontSize(UINT newSize)
     ScaleListColumns(m_ListView, oldSize, newSize);
     ScaleListColumns(m_StatsView, oldSize, newSize);
     EnsureListColumnsFitHeaders(m_ListView, m_dpi);
-    EnsureListColumnsFitHeaders(m_StatsView, m_dpi);
+    FitStatsColumnsToContent(m_StatsView, m_dpi);
     UpdateStatusImages(MulDiv((int)m_dpi, (int)newSize, (int)kDefaultFontSize));
 }
 
