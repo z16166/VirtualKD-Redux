@@ -461,7 +461,7 @@ LRESULT CMainDlg::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam
     m_dpi = dpi;
     UpdateStatusImages(dpi);
 
-    m_ListView.SetExtendedListViewStyle(LVS_EX_FULLROWSELECT);
+    m_ListView.SetExtendedListViewStyle(LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     m_ListView.ModifyStyle(0, LVS_SINGLESEL);
 
     m_ListView.SetColumnWidth(0, ScaleForDpi(60, dpi));
@@ -543,7 +543,7 @@ LRESULT CMainDlg::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam
     SetDlgItemText(IDC_DBGTEMPLATE, m_Params.CustomDebuggerTemplate.c_str());
     UpdateParamControls();
 
-    m_StatsView.SetExtendedListViewStyle(LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
+    m_StatsView.SetExtendedListViewStyle(LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_DOUBLEBUFFER);
     m_StatsView.AddColumn(_T("Parameter"), 0);
     m_StatsView.AddColumn(_T("Value"), 1);
 
@@ -1144,11 +1144,22 @@ LRESULT CMainDlg::OnCancel(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOO
 
 LRESULT CMainDlg::OnTimer(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/)
 {
+    // Both lists are refreshed every 200 ms with many individual SetItem/
+    // AddItem calls. Redraw only once after the whole batch is applied; the
+    // LVS_EX_DOUBLEBUFFER styles then present that update without flicker.
+    m_ListView.SetRedraw(FALSE);
+    m_StatsView.SetRedraw(FALSE);
+
     SearchForNewProcesses();
     UpdateProcessInfo();
 
     if (m_pCallServerContext)
         ProcessRemoteCallServerMessages(m_pCallServerContext);
+
+    m_ListView.SetRedraw(TRUE);
+    m_StatsView.SetRedraw(TRUE);
+    m_ListView.Invalidate(FALSE);
+    m_StatsView.Invalidate(FALSE);
 
     return 0;
 }
