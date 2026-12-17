@@ -11,7 +11,9 @@
 #define _WIN32_IE	0x0600
 #define _RICHEDIT_VER	0x0300
 
+#ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
+#endif
 
 #include <atlbase.h>
 #include <atlapp.h>
