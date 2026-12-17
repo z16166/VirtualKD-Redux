@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <vector>
+
 #include "patchlist.h"
 #include "regconfig.h"
 #include <BazisLib/bzscore/file.h>
@@ -23,6 +25,9 @@ private:
 
     unsigned m_ProcessorCount;
     UINT m_dpi = 96;
+    UINT m_fontSize = 11;
+    bool m_bInFontSizeChange = false;
+    std::vector<HFONT> m_ownedFonts;
 
     MonitorParams m_Params;
     BazisLib::String m_DbgToolsPath;
@@ -44,6 +49,7 @@ public:
 
     BEGIN_MSG_MAP(CMainDlg)
         MESSAGE_HANDLER(WM_INITDIALOG, OnInitDialog)
+        MESSAGE_HANDLER(WM_SIZE, OnSize)
         MESSAGE_HANDLER(WM_DPICHANGED, OnDpiChanged)
         COMMAND_ID_HANDLER(ID_APP_ABOUT, OnAppAbout)
         COMMAND_ID_HANDLER(IDOK, OnOK)
@@ -57,6 +63,7 @@ public:
         COMMAND_HANDLER(IDC_TRACEASSIST, BN_CLICKED, OnBnClickedTraceassist)
         COMMAND_HANDLER(IDC_REVERTSNAPSHOT, BN_CLICKED, OnBnClickedRevertsnapshot)
         COMMAND_HANDLER(IDC_INSTANTBREAK, BN_CLICKED, OnBnClickedInstantbreak)
+        COMMAND_HANDLER(IDC_FONTSIZE, CBN_SELCHANGE, OnFontSizeChanged)
         CHAIN_MSG_MAP(CDialogResize)
         COMMAND_ID_HANDLER(IDC_RUNDBG, OnRunDebugger);
 
@@ -100,6 +107,8 @@ public:
         DLGRESIZE_CONTROL(IDC_TRACEASSIST, DLSZ_MOVE_Y)
         DLGRESIZE_CONTROL(IDC_BREAKIN, DLSZ_MOVE_Y)
         DLGRESIZE_CONTROL(IDC_LOGPACKETS, DLSZ_MOVE_Y)
+        DLGRESIZE_CONTROL(IDC_FONTSIZELABEL, DLSZ_MOVE_Y)
+        DLGRESIZE_CONTROL(IDC_FONTSIZE, DLSZ_MOVE_Y)
     END_DLGRESIZE_MAP()
 
 #pragma endregion
@@ -112,6 +121,7 @@ public:
 
     LRESULT OnTimer(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/);
     LRESULT OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/);
+    LRESULT OnSize(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnDpiChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnAppAbout(WORD /*wNotifyCode*/, WORD /*wID*/, HWND /*hWndCtl*/, BOOL& /*bHandled*/);
     LRESULT OnOK(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/);
@@ -122,6 +132,7 @@ public:
     LRESULT OnRunDebugger(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/);
     LRESULT OnSelChanged(int /*idCtrl*/, LPNMHDR /*pnmh*/, BOOL& /*bHandled*/);
     LRESULT OnDebugLevelChanged(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/);
+    LRESULT OnFontSizeChanged(WORD /*wNotifyCode*/, WORD /*wID*/, HWND /*hWndCtl*/, BOOL& /*bHandled*/);
 
 #pragma endregion
 
@@ -142,6 +153,8 @@ protected:
     void OnDebuggerPathChanged();
     void DisplayStats(PatchedProcess &proc);
     void UpdateStatusImages(UINT dpi);
+    void ApplyFontSize(UINT newSize);
+    void ScaleFontsForSize(UINT oldSize, UINT newSize);
 public:
     LRESULT OnBnClickedClearlog(WORD /*wNotifyCode*/, WORD /*wID*/, HWND /*hWndCtl*/, BOOL& /*bHandled*/);
     LRESULT OnBnClickedClearVMs(WORD /*wNotifyCode*/, WORD /*wID*/, HWND /*hWndCtl*/, BOOL& /*bHandled*/);

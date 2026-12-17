@@ -88,10 +88,10 @@ END
 // Dialog
 //
 
-IDD_MAINDLG DIALOGEX 0, 0, 563, 342
+IDD_MAINDLG DIALOGEX 0, 0, 563, 360
 STYLE DS_SETFONT | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME
 CAPTION "VirtualKD-Redux Virtual Machine Monitor"
-FONT 8, "MS Sans Serif", 0, 0, 0x0
+FONT 11, "MS Sans Serif", 0, 0, 0x0
 BEGIN
     PUSHBUTTON      "Close",IDCANCEL,493,321,63,14
     CONTROL         "",IDC_LIST1,"SysListView32",LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_ALIGNLEFT | WS_BORDER | WS_TABSTOP,7,7,429,140
@@ -119,6 +119,8 @@ BEGIN
     CONTROL         "WinDbg Preview",IDC_USEWINDBGPREVIEW,"Button",BS_AUTORADIOBUTTON,121,269,68,10
     GROUPBOX        "",IDC_FRAME,119,277,272,30,0,WS_EX_TRANSPARENT
     PUSHBUTTON      "Sideloaded WinDbg Preview path...",IDC_WINDBGPREVIEWPATH,190,267,199,12
+    LTEXT           "Font size:",IDC_FONTSIZELABEL,7,345,45,10
+    COMBOBOX        IDC_FONTSIZE,56,342,56,120,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
 END
 
 
@@ -291,5 +293,3 @@ END
 
 #endif    // English (United States) resources
 /////////////////////////////////////////////////////////////////////////////
-
-

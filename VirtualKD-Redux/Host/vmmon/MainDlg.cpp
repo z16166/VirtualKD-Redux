@@ -30,6 +30,8 @@ enum
 
 using namespace BazisLib;
 
+static const UINT kDefaultFontSize = 11;
+
 static const String strWindbgPreviewStorePath = Path::GetSpecialDirectoryLocation(Win32::SpecialDirFromCSIDL(CSIDL_LOCAL_APPDATA)) + String(L"\\Microsoft\\WindowsApps\\WinDbgX.exe");
 
 static UINT GetWindowDpi(HWND hWnd)
@@ -74,6 +76,128 @@ static void ScaleListColumns(CListViewCtrl &list, UINT oldDpi, UINT newDpi)
         if (width > 0)
             list.SetColumnWidth(i, MulDiv(width, (int)newDpi, (int)oldDpi));
     }
+}
+
+static void ScaleChildWindows(HWND hWndParent, UINT oldSize, UINT newSize)
+{
+    std::vector<HWND> children;
+    for (HWND hWndChild = ::GetWindow(hWndParent, GW_CHILD); hWndChild; hWndChild = ::GetWindow(hWndChild, GW_HWNDNEXT))
+        children.push_back(hWndChild);
+
+    for (HWND hWndChild : children)
+    {
+        RECT rect;
+        if (!::GetWindowRect(hWndChild, &rect))
+            continue;
+        ::MapWindowPoints(NULL, hWndParent, (LPPOINT)&rect, 2);
+
+        const int left = MulDiv(rect.left, (int)newSize, (int)oldSize);
+        const int top = MulDiv(rect.top, (int)newSize, (int)oldSize);
+        const int right = MulDiv(rect.right, (int)newSize, (int)oldSize);
+        const int bottom = MulDiv(rect.bottom, (int)newSize, (int)oldSize);
+        ::SetWindowPos(hWndChild, NULL, left, top, right - left, bottom - top,
+            SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
+static void FitTextControls(HWND hWndParent, UINT dpi)
+{
+    for (HWND hWndChild = ::GetWindow(hWndParent, GW_CHILD); hWndChild; hWndChild = ::GetWindow(hWndChild, GW_HWNDNEXT))
+    {
+        wchar_t className[32];
+        if (!::GetClassNameW(hWndChild, className, _countof(className)))
+            continue;
+        if (wcscmp(className, L"Static") && wcscmp(className, L"Button"))
+            continue;
+
+        const int length = ::GetWindowTextLengthW(hWndChild);
+        if (length <= 0)
+            continue;
+        std::vector<wchar_t> text(length + 1);
+        if (!::GetWindowTextW(hWndChild, &text[0], length + 1))
+            continue;
+
+        HDC hDC = ::GetDC(hWndChild);
+        if (!hDC)
+            continue;
+        HFONT hFont = (HFONT)::SendMessage(hWndChild, WM_GETFONT, 0, 0);
+        HGDIOBJ hOldFont = hFont ? ::SelectObject(hDC, hFont) : NULL;
+        SIZE size = {};
+        const BOOL ok = ::GetTextExtentPoint32W(hDC, &text[0], length, &size);
+        if (hOldFont)
+            ::SelectObject(hDC, hOldFont);
+        ::ReleaseDC(hWndChild, hDC);
+        if (!ok || size.cx <= 0)
+            continue;
+
+        int padding;
+        if (!wcscmp(className, L"Button"))
+        {
+            const LONG_PTR style = ::GetWindowLongPtrW(hWndChild, GWL_STYLE);
+            const int type = (int)(style & BS_TYPEMASK);
+            if (type == BS_GROUPBOX)
+                continue;
+            if (type == BS_CHECKBOX || type == BS_AUTOCHECKBOX || type == BS_3STATE ||
+                type == BS_AUTO3STATE || type == BS_RADIOBUTTON || type == BS_AUTORADIOBUTTON)
+            {
+                padding = GetSystemMetricsForDpi(SM_CXMENUCHECK, dpi) + ScaleForDpi(4, dpi);
+            }
+            else
+            {
+                padding = ScaleForDpi(16, dpi);
+            }
+        }
+        else
+        {
+            padding = ScaleForDpi(2, dpi);
+        }
+
+        RECT rect;
+        if (!::GetWindowRect(hWndChild, &rect))
+            continue;
+        const int width = rect.right - rect.left;
+        const int neededWidth = size.cx + padding;
+        if (neededWidth > width)
+        {
+            ::SetWindowPos(hWndChild, NULL, 0, 0, neededWidth, rect.bottom - rect.top,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+}
+
+static void EnsureListColumnsFitHeaders(CListViewCtrl &list, UINT dpi)
+{
+    CHeaderCtrl header = list.GetHeader();
+    if (!header.IsWindow())
+        return;
+
+    HDC hDC = ::GetDC(header.m_hWnd);
+    if (!hDC)
+        return;
+    HFONT hFont = (HFONT)::SendMessage(header.m_hWnd, WM_GETFONT, 0, 0);
+    HGDIOBJ hOldFont = hFont ? ::SelectObject(hDC, hFont) : NULL;
+
+    for (int i = 0; i < header.GetItemCount(); i++)
+    {
+        wchar_t text[256] = {};
+        LVCOLUMNW column = {};
+        column.mask = LVCF_TEXT;
+        column.pszText = text;
+        column.cchTextMax = _countof(text);
+        if (!::SendMessage(list.m_hWnd, LVM_GETCOLUMNW, i, (LPARAM)&column))
+            continue;
+
+        SIZE size = {};
+        if (!::GetTextExtentPoint32W(hDC, text, (int)wcslen(text), &size))
+            continue;
+        const int neededWidth = size.cx + ScaleForDpi(12, dpi);
+        if (list.GetColumnWidth(i) < neededWidth)
+            list.SetColumnWidth(i, neededWidth);
+    }
+
+    if (hOldFont)
+        ::SelectObject(hDC, hOldFont);
+    ::ReleaseDC(header.m_hWnd, hDC);
 }
 
 static BOOL IsWindbgPreviewInstalled()
@@ -240,6 +364,18 @@ LRESULT CMainDlg::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam
     if (m_Params.DebugLevel < (unsigned)m_DebugLevel.GetCount())
         m_DebugLevel.SetCurSel(m_Params.DebugLevel);
 
+    static const UINT fontSizeOptions[] = { 8, 9, 10, 11, 12, 13, 14 };
+    for (UINT fontSize : fontSizeOptions)
+    {
+        TCHAR text[16];
+        _sntprintf_s(text, __countof(text), _TRUNCATE, _T("%u"), fontSize);
+        LRESULT index = SendDlgItemMessage(IDC_FONTSIZE, CB_ADDSTRING, 0, (LPARAM)text);
+        if (index != CB_ERR)
+            SendDlgItemMessage(IDC_FONTSIZE, CB_SETITEMDATA, (WPARAM)index, (LPARAM)fontSize);
+        if (fontSize == m_fontSize && index != CB_ERR)
+            SendDlgItemMessage(IDC_FONTSIZE, CB_SETCURSEL, (WPARAM)index, 0);
+    }
+
     m_ListView.AddColumn(_T("PID"), 0);
     m_ListView.AddColumn(_T("VM type"), 1);
     m_ListView.AddColumn(_T("Uptime"), 2);
@@ -375,6 +511,21 @@ LRESULT CMainDlg::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam
     return bHandled = FALSE;
 }
 
+LRESULT CMainDlg::OnSize(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+{
+    if (m_bInFontSizeChange)
+    {
+        // ApplyFontSize scales every child itself and then reinitializes the
+        // CDialogResize baseline. Do not let the old baseline re-layout the
+        // intermediate window size produced while resizing it.
+        bHandled = TRUE;
+        return 0;
+    }
+
+    bHandled = TRUE;
+    return CDialogResize<CMainDlg>::OnSize(uMsg, wParam, lParam, bHandled);
+}
+
 LRESULT CMainDlg::OnDpiChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
 {
     bHandled = TRUE;
@@ -384,17 +535,17 @@ LRESULT CMainDlg::OnDpiChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bH
     if (!newDpi || newDpi == oldDpi)
         return 0;
 
-    // _WTL_DPI_SUPPORT: CDialogResize re-lays out the controls using its
-    // DPI-normalized baseline. The dialog manager has already resized the
-    // dialog and updated the control fonts in Per-Monitor V2.
+    // _WTL_DPI_SUPPORT: the dialog manager has already resized the dialog and
+    // updated the control fonts in Per-Monitor V2. CDialogResize's baseline is
+    // re-captured by ApplyFontSize(), so its normal DPI handler is enough here.
     CDialogResize<CMainDlg>::OnDpiChanged(uMsg, wParam, lParam, bHandled);
+    m_dpi = newDpi;
 
     // Columns and image lists are not managed by the dialog manager.
     ScaleListColumns(m_ListView, oldDpi, newDpi);
     ScaleListColumns(m_StatsView, oldDpi, newDpi);
-    UpdateStatusImages(newDpi);
+    UpdateStatusImages(MulDiv((int)newDpi, (int)m_fontSize, (int)kDefaultFontSize));
 
-    m_dpi = newDpi;
     return 0;
 }
 
@@ -420,6 +571,149 @@ void CMainDlg::UpdateStatusImages(UINT dpi)
     }
 
     m_ListView.SetImageList(m_ImageList, LVSIL_SMALL);
+}
+
+LRESULT CMainDlg::OnFontSizeChanged(WORD /*wNotifyCode*/, WORD /*wID*/, HWND /*hWndCtl*/, BOOL& /*bHandled*/)
+{
+    const int selection = (int)SendDlgItemMessage(IDC_FONTSIZE, CB_GETCURSEL, 0, 0);
+    if (selection == CB_ERR)
+        return 0;
+
+    const UINT newSize = (UINT)SendDlgItemMessage(IDC_FONTSIZE, CB_GETITEMDATA, (WPARAM)selection, 0);
+    ApplyFontSize(newSize);
+    return 0;
+}
+
+void CMainDlg::ApplyFontSize(UINT newSize)
+{
+    if (newSize < 8 || newSize > 24 || newSize == m_fontSize)
+        return;
+
+    const UINT oldSize = m_fontSize;
+    RECT windowRect = {};
+    ::GetWindowRect(m_hWnd, &windowRect);
+
+    m_bInFontSizeChange = true;
+    m_fontSize = newSize;
+
+    ScaleChildWindows(m_hWnd, oldSize, newSize);
+    ScaleFontsForSize(oldSize, newSize);
+
+    if (!::IsZoomed(m_hWnd))
+    {
+        const int oldWidth = windowRect.right - windowRect.left;
+        const int oldHeight = windowRect.bottom - windowRect.top;
+        int newWidth = MulDiv(oldWidth, (int)newSize, (int)oldSize);
+        int newHeight = MulDiv(oldHeight, (int)newSize, (int)oldSize);
+        // Keep the top-left corner fixed where possible so changing the font
+        // size does not make the window jump around the screen.
+        int newLeft = windowRect.left;
+        int newTop = windowRect.top;
+
+        MONITORINFO monitorInfo = { sizeof(monitorInfo) };
+        HMONITOR hMonitor = ::MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST);
+        if (hMonitor && ::GetMonitorInfo(hMonitor, &monitorInfo))
+        {
+            const int workWidth = monitorInfo.rcWork.right - monitorInfo.rcWork.left;
+            const int workHeight = monitorInfo.rcWork.bottom - monitorInfo.rcWork.top;
+            if (newWidth > workWidth)
+                newWidth = workWidth;
+            if (newHeight > workHeight)
+                newHeight = workHeight;
+
+            if (newLeft + newWidth > monitorInfo.rcWork.right)
+                newLeft = monitorInfo.rcWork.right - newWidth;
+            if (newTop + newHeight > monitorInfo.rcWork.bottom)
+                newTop = monitorInfo.rcWork.bottom - newHeight;
+            if (newLeft < monitorInfo.rcWork.left)
+                newLeft = monitorInfo.rcWork.left;
+            if (newTop < monitorInfo.rcWork.top)
+                newTop = monitorInfo.rcWork.top;
+        }
+
+        // WM_SIZE is skipped while m_bInFontSizeChange is set. The controls
+        // were already scaled above; DlgResize_Init recaptures the baseline.
+        if (m_ptMinTrackSize.x != -1)
+            m_ptMinTrackSize.x = MulDiv(m_ptMinTrackSize.x, (int)newSize, (int)oldSize);
+        if (m_ptMinTrackSize.y != -1)
+            m_ptMinTrackSize.y = MulDiv(m_ptMinTrackSize.y, (int)newSize, (int)oldSize);
+        ::SetWindowPos(m_hWnd, NULL, newLeft, newTop, newWidth, newHeight,
+            SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    FitTextControls(m_hWnd, m_dpi);
+    DlgResize_Init();
+    m_bInFontSizeChange = false;
+
+    ScaleListColumns(m_ListView, oldSize, newSize);
+    ScaleListColumns(m_StatsView, oldSize, newSize);
+    EnsureListColumnsFitHeaders(m_ListView, m_dpi);
+    EnsureListColumnsFitHeaders(m_StatsView, m_dpi);
+    UpdateStatusImages(MulDiv((int)m_dpi, (int)newSize, (int)kDefaultFontSize));
+}
+
+void CMainDlg::ScaleFontsForSize(UINT oldSize, UINT newSize)
+{
+    struct FontTarget
+    {
+        HWND hWnd;
+        HFONT hFont;
+    };
+
+    std::vector<FontTarget> targets;
+    std::vector<std::pair<HFONT, HFONT>> replacements;
+
+    HFONT hFont = (HFONT)::SendMessage(m_hWnd, WM_GETFONT, 0, 0);
+    if (hFont)
+        targets.push_back({ m_hWnd, hFont });
+    for (HWND hWndChild = ::GetWindow(m_hWnd, GW_CHILD); hWndChild; hWndChild = ::GetWindow(hWndChild, GW_HWNDNEXT))
+    {
+        hFont = (HFONT)::SendMessage(hWndChild, WM_GETFONT, 0, 0);
+        if (hFont)
+            targets.push_back({ hWndChild, hFont });
+    }
+
+    for (const FontTarget &target : targets)
+    {
+        bool alreadyScaled = false;
+        for (const auto &replacement : replacements)
+        {
+            if (replacement.first == target.hFont)
+            {
+                alreadyScaled = true;
+                break;
+            }
+        }
+        if (alreadyScaled)
+            continue;
+
+        LOGFONT logFont;
+        if (!GetObject(target.hFont, sizeof(logFont), &logFont))
+            continue;
+        logFont.lfHeight = MulDiv(logFont.lfHeight, (int)newSize, (int)oldSize);
+        if (logFont.lfWidth)
+            logFont.lfWidth = MulDiv(logFont.lfWidth, (int)newSize, (int)oldSize);
+
+        HFONT hNewFont = CreateFontIndirect(&logFont);
+        if (hNewFont)
+            replacements.push_back({ target.hFont, hNewFont });
+    }
+
+    for (const FontTarget &target : targets)
+    {
+        for (const auto &replacement : replacements)
+        {
+            if (replacement.first == target.hFont)
+            {
+                ::SendMessage(target.hWnd, WM_SETFONT, (WPARAM)replacement.second, TRUE);
+                break;
+            }
+        }
+    }
+
+    // Keep the generated fonts alive for the lifetime of the dialog.
+    for (const auto &replacement : replacements)
+        m_ownedFonts.push_back(replacement.second);
 }
 
 void CMainDlg::UpdateParamControls()
@@ -1415,6 +1709,9 @@ CMainDlg::~CMainDlg()
 {
     if (m_pCallServerContext)
         EndRemoteCallServer(m_pCallServerContext);
+
+    for (HFONT hFont : m_ownedFonts)
+        ::DeleteObject(hFont);
 }
 
 LRESULT CMainDlg::OnBnClickedRevertsnapshot(WORD /*wNotifyCode*/, WORD /*wID*/, HWND /*hWndCtl*/, BOOL& /*bHandled*/)

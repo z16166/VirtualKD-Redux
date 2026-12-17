@@ -43,6 +43,8 @@
 #define IDC_USEWINDBGPREVIEW            1017
 #define IDC_WINDBGPREVIEWPATH           1018
 #define IDC_FRAME                       1019
+#define IDC_FONTSIZE                    1020
+#define IDC_FONTSIZELABEL               1021
 
 // Next default values for new objects
 // 
@@ -50,7 +52,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        210
 #define _APS_NEXT_COMMAND_VALUE         32775
-#define _APS_NEXT_CONTROL_VALUE         1020
+#define _APS_NEXT_CONTROL_VALUE         1022
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif
