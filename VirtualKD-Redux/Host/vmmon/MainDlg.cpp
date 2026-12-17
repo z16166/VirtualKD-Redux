@@ -6,6 +6,7 @@
 
 #include "stdafx.h"
 #include "resource.h"
+#include <algorithm>
 #include <BazisLib/bzscore/cmndef.h>
 #include <BazisLib/bzshlp/Win32/findproc.h>
 #include <BazisLib/bzscore/Win32/registry.h>
@@ -31,6 +32,16 @@ enum
 using namespace BazisLib;
 
 static const UINT kDefaultFontSize = 11;
+
+static int CALLBACK EnumFontFamiliesProc(const LOGFONTW *lpelfe, const TEXTMETRICW * /*lpntme*/, DWORD fontType, LPARAM lParam)
+{
+    if (!(fontType & TRUETYPE_FONTTYPE))
+        return 1;
+    if (!lpelfe || !lpelfe->lfFaceName[0] || lpelfe->lfFaceName[0] == L'@' || lpelfe->lfCharSet == SYMBOL_CHARSET)
+        return 1;
+    reinterpret_cast<std::vector<std::wstring> *>(lParam)->push_back(lpelfe->lfFaceName);
+    return 1;
+}
 
 static const String strWindbgPreviewStorePath = Path::GetSpecialDirectoryLocation(Win32::SpecialDirFromCSIDL(CSIDL_LOCAL_APPDATA)) + String(L"\\Microsoft\\WindowsApps\\WinDbgX.exe");
 
@@ -376,6 +387,8 @@ LRESULT CMainDlg::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam
             SendDlgItemMessage(IDC_FONTSIZE, CB_SETCURSEL, (WPARAM)index, 0);
     }
 
+    PopulateFontNames();
+
     m_ListView.AddColumn(_T("PID"), 0);
     m_ListView.AddColumn(_T("VM type"), 1);
     m_ListView.AddColumn(_T("Uptime"), 2);
@@ -582,6 +595,153 @@ LRESULT CMainDlg::OnFontSizeChanged(WORD /*wNotifyCode*/, WORD /*wID*/, HWND /*h
     const UINT newSize = (UINT)SendDlgItemMessage(IDC_FONTSIZE, CB_GETITEMDATA, (WPARAM)selection, 0);
     ApplyFontSize(newSize);
     return 0;
+}
+
+void CMainDlg::PopulateFontNames()
+{
+    std::vector<std::wstring> fonts;
+    LOGFONT logFont = {};
+    logFont.lfCharSet = DEFAULT_CHARSET;
+    HDC hDC = ::GetDC(m_hWnd);
+    if (hDC)
+    {
+        ::EnumFontFamiliesExW(hDC, &logFont, EnumFontFamiliesProc, (LPARAM)&fonts, 0);
+        ::ReleaseDC(m_hWnd, hDC);
+    }
+
+    std::sort(fonts.begin(), fonts.end(), [](const std::wstring &a, const std::wstring &b)
+    {
+        return _wcsicmp(a.c_str(), b.c_str()) < 0;
+    });
+    fonts.erase(std::unique(fonts.begin(), fonts.end(), [](const std::wstring &a, const std::wstring &b)
+    {
+        return _wcsicmp(a.c_str(), b.c_str()) == 0;
+    }), fonts.end());
+
+    SendDlgItemMessage(IDC_FONTNAME, CB_RESETCONTENT, 0, 0);
+    int selection = -1;
+    for (const std::wstring &name : fonts)
+    {
+        LRESULT index = SendDlgItemMessage(IDC_FONTNAME, CB_ADDSTRING, 0, (LPARAM)name.c_str());
+        if (index != CB_ERR && _wcsicmp(name.c_str(), m_fontFaceName.c_str()) == 0)
+            selection = (int)index;
+    }
+    if (selection < 0 && !fonts.empty())
+    {
+        m_fontFaceName = fonts[0];
+        selection = 0;
+    }
+    if (selection >= 0)
+        SendDlgItemMessage(IDC_FONTNAME, CB_SETCURSEL, (WPARAM)selection, 0);
+}
+
+LRESULT CMainDlg::OnFontNameChanged(WORD /*wNotifyCode*/, WORD /*wID*/, HWND /*hWndCtl*/, BOOL& /*bHandled*/)
+{
+    const int selection = (int)SendDlgItemMessage(IDC_FONTNAME, CB_GETCURSEL, 0, 0);
+    if (selection == CB_ERR)
+        return 0;
+
+    wchar_t name[LF_FACESIZE] = {};
+    if (SendDlgItemMessage(IDC_FONTNAME, CB_GETLBTEXT, (WPARAM)selection, (LPARAM)name) == CB_ERR)
+        return 0;
+    ApplyFontFace(name);
+    return 0;
+}
+
+void CMainDlg::ApplyFontFace(const std::wstring &faceName)
+{
+    if (faceName.empty() || _wcsicmp(faceName.c_str(), m_fontFaceName.c_str()) == 0)
+        return;
+
+    struct FontTarget
+    {
+        HWND hWnd;
+        HFONT hFont;
+    };
+
+    std::vector<FontTarget> targets;
+    std::vector<std::pair<HFONT, HFONT>> replacements;
+
+    HFONT hFont = (HFONT)::SendMessage(m_hWnd, WM_GETFONT, 0, 0);
+    if (hFont)
+        targets.push_back({ m_hWnd, hFont });
+    for (HWND hWndChild = ::GetWindow(m_hWnd, GW_CHILD); hWndChild; hWndChild = ::GetWindow(hWndChild, GW_HWNDNEXT))
+    {
+        hFont = (HFONT)::SendMessage(hWndChild, WM_GETFONT, 0, 0);
+        if (hFont)
+            targets.push_back({ hWndChild, hFont });
+    }
+
+    for (const FontTarget &target : targets)
+    {
+        bool alreadyReplaced = false;
+        for (const auto &replacement : replacements)
+        {
+            if (replacement.first == target.hFont)
+            {
+                alreadyReplaced = true;
+                break;
+            }
+        }
+        if (alreadyReplaced)
+            continue;
+
+        LOGFONT logFont;
+        if (!GetObject(target.hFont, sizeof(logFont), &logFont))
+            continue;
+        wcsncpy_s(logFont.lfFaceName, _countof(logFont.lfFaceName), faceName.c_str(), _TRUNCATE);
+        HFONT hNewFont = CreateFontIndirect(&logFont);
+        if (hNewFont)
+            replacements.push_back({ target.hFont, hNewFont });
+    }
+
+    if (replacements.empty())
+        return;
+
+    for (const FontTarget &target : targets)
+    {
+        for (const auto &replacement : replacements)
+        {
+            if (replacement.first == target.hFont)
+            {
+                ::SendMessage(target.hWnd, WM_SETFONT, (WPARAM)replacement.second, TRUE);
+                break;
+            }
+        }
+    }
+    for (const auto &replacement : replacements)
+        m_ownedFonts.push_back(replacement.second);
+
+    m_fontFaceName = faceName;
+
+    FitTextControls(m_hWnd, m_dpi);
+    EnsureListColumnsFitHeaders(m_ListView, m_dpi);
+    EnsureListColumnsFitHeaders(m_StatsView, m_dpi);
+
+    if (!::IsZoomed(m_hWnd))
+    {
+        // Text widths differ between font families; capture the fitted
+        // rectangles as the new baseline.
+        DlgResize_Init();
+    }
+    else
+    {
+        // Keep the normal-size baseline used by DlgResize_UpdateLayout. Only
+        // fixed-X controls (check boxes/labels) were widened by FitTextControls.
+        for (int i = 0; i < m_arrData.GetSize(); i++)
+        {
+            _AtlDlgResizeData &entry = m_arrData[i];
+            if (entry.m_dwResizeFlags & (DLSZ_SIZE_X | DLSZ_MOVE_X | DLSZ_CENTER_X))
+                continue;
+            HWND hWndChild = ::GetDlgItem(m_hWnd, entry.m_nCtlID);
+            RECT rect;
+            if (!hWndChild || !::GetWindowRect(hWndChild, &rect))
+                continue;
+            ::MapWindowPoints(NULL, m_hWnd, (LPPOINT)&rect, 2);
+            entry.m_rect.left = MulDiv(rect.left, 96, (int)m_uDPI);
+            entry.m_rect.right = MulDiv(rect.right, 96, (int)m_uDPI);
+        }
+    }
 }
 
 void CMainDlg::ApplyFontSize(UINT newSize)

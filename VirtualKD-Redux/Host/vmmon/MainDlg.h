@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <string>
 #include <vector>
 
 #include "patchlist.h"
@@ -26,6 +27,7 @@ private:
     unsigned m_ProcessorCount;
     UINT m_dpi = 96;
     UINT m_fontSize = 11;
+    std::wstring m_fontFaceName = L"Microsoft Sans Serif";
     bool m_bInFontSizeChange = false;
     std::vector<HFONT> m_ownedFonts;
 
@@ -64,6 +66,7 @@ public:
         COMMAND_HANDLER(IDC_REVERTSNAPSHOT, BN_CLICKED, OnBnClickedRevertsnapshot)
         COMMAND_HANDLER(IDC_INSTANTBREAK, BN_CLICKED, OnBnClickedInstantbreak)
         COMMAND_HANDLER(IDC_FONTSIZE, CBN_SELCHANGE, OnFontSizeChanged)
+        COMMAND_HANDLER(IDC_FONTNAME, CBN_SELCHANGE, OnFontNameChanged)
         CHAIN_MSG_MAP(CDialogResize)
         COMMAND_ID_HANDLER(IDC_RUNDBG, OnRunDebugger);
 
@@ -109,6 +112,8 @@ public:
         DLGRESIZE_CONTROL(IDC_LOGPACKETS, DLSZ_MOVE_Y)
         DLGRESIZE_CONTROL(IDC_FONTSIZELABEL, DLSZ_MOVE_Y)
         DLGRESIZE_CONTROL(IDC_FONTSIZE, DLSZ_MOVE_Y)
+        DLGRESIZE_CONTROL(IDC_FONTNAMELABEL, DLSZ_MOVE_Y)
+        DLGRESIZE_CONTROL(IDC_FONTNAME, DLSZ_MOVE_Y)
     END_DLGRESIZE_MAP()
 
 #pragma endregion
@@ -133,6 +138,7 @@ public:
     LRESULT OnSelChanged(int /*idCtrl*/, LPNMHDR /*pnmh*/, BOOL& /*bHandled*/);
     LRESULT OnDebugLevelChanged(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/);
     LRESULT OnFontSizeChanged(WORD /*wNotifyCode*/, WORD /*wID*/, HWND /*hWndCtl*/, BOOL& /*bHandled*/);
+    LRESULT OnFontNameChanged(WORD /*wNotifyCode*/, WORD /*wID*/, HWND /*hWndCtl*/, BOOL& /*bHandled*/);
 
 #pragma endregion
 
@@ -153,7 +159,9 @@ protected:
     void OnDebuggerPathChanged();
     void DisplayStats(PatchedProcess &proc);
     void UpdateStatusImages(UINT dpi);
+    void PopulateFontNames();
     void ApplyFontSize(UINT newSize);
+    void ApplyFontFace(const std::wstring &faceName);
     void ScaleFontsForSize(UINT oldSize, UINT newSize);
 public:
     LRESULT OnBnClickedClearlog(WORD /*wNotifyCode*/, WORD /*wID*/, HWND /*hWndCtl*/, BOOL& /*bHandled*/);
