@@ -196,9 +196,13 @@
   <ItemGroup>
     <ProjectReference Include="..\..\Lib\BazisLib\bzscore\bzscore-user.vcxproj">
       <Project>{2d88c48f-d86a-4456-85e4-4bb5ab2d0135}</Project>
+      <SetConfiguration Condition="$(Configuration.Contains('Release'))">Configuration=Release-UserMode</SetConfiguration>
+      <SetConfiguration Condition="$(Configuration.Contains('Debug'))">Configuration=Debug-UserMode</SetConfiguration>
     </ProjectReference>
     <ProjectReference Include="..\..\Lib\BazisLib\bzshlp\bzshlp-user.vcxproj">
       <Project>{0ead365b-30f9-4c98-a47c-14e8a77abcf7}</Project>
+      <SetConfiguration Condition="$(Configuration.Contains('Release'))">Configuration=Release-UserMode</SetConfiguration>
+      <SetConfiguration Condition="$(Configuration.Contains('Debug'))">Configuration=Debug-UserMode</SetConfiguration>
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
