@@ -18,9 +18,14 @@ function Invoke-MSBuild {
         [Parameter(Mandatory = $true)][string]$Project,
         [Parameter(Mandatory = $true)][string[]]$Properties
     )
-    $args = @($Project, '/m', '/nologo') + $Properties
-    & $msbuild @args
-    return $LASTEXITCODE
+    $msbuildArgs = @($Project, '/m', '/nologo') + $Properties
+    # Keep MSBuild stdout on the host. Returning it would make the caller treat
+    # compiler output as the exit code.
+    & $msbuild @msbuildArgs | Out-Host
+    if ($null -eq $LASTEXITCODE) {
+        return 0
+    }
+    return [int]$LASTEXITCODE
 }
 
 Push-Location $solutionDir
@@ -48,7 +53,7 @@ try {
                 '/p:Configuration=Release-UserMode',
                 "/p:Platform=$platform",
                 '/p:PlatformToolset=v141_xp',
-                "/p:SolutionDir=$solutionDir\",
+                "/p:SolutionDir=$solutionDir\\",
                 "/p:WDK7_PATH=$($env:WDK7_PATH)"
             )
             if ($libExit -ne 0) {
@@ -61,7 +66,7 @@ try {
             '/t:Rebuild',
             '/p:Configuration=Release',
             "/p:Platform=$platform",
-            "/p:SolutionDir=$solutionDir\",
+            "/p:SolutionDir=$solutionDir\\",
             "/p:WDK7_PATH=$($env:WDK7_PATH)"
         )
         if ($vminstallExit -ne 0) {
