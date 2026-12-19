@@ -5,6 +5,7 @@ $solutionDir = Join-Path $repoRoot 'VirtualKD-Redux'
 $solution = Join-Path $solutionDir 'VirtualKD-Redux.sln'
 $msbuild = Get-MSBuildPath
 $buildRoot = Join-Path $solutionDir 'Build'
+$solutionDirMsbuild = $solutionDir.TrimEnd('\') + '\'
 
 if (-not $env:WDK7_PATH) {
     throw 'WDK7_PATH is not set.'
@@ -53,7 +54,7 @@ try {
                 '/p:Configuration=Release-UserMode',
                 "/p:Platform=$platform",
                 '/p:PlatformToolset=v141_xp',
-                "/p:SolutionDir=$solutionDir\\",
+                "/p:SolutionDir=$solutionDirMsbuild",
                 "/p:WDK7_PATH=$($env:WDK7_PATH)"
             )
             if ($libExit -ne 0) {
@@ -66,7 +67,7 @@ try {
             '/t:Rebuild',
             '/p:Configuration=Release',
             "/p:Platform=$platform",
-            "/p:SolutionDir=$solutionDir\\",
+            "/p:SolutionDir=$solutionDirMsbuild",
             "/p:WDK7_PATH=$($env:WDK7_PATH)"
         )
         if ($vminstallExit -ne 0) {
