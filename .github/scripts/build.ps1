@@ -63,12 +63,14 @@ try {
         }
 
         Write-Host "Relinking vminstall with v141_xp user-mode libraries|$platform"
-        $vminstallExit = Invoke-MSBuild -Project 'Guest\vminstall\vminstall.vcxproj' -Properties @(
-            '/t:Rebuild',
+        # Build through the solution so Release maps to Release-UserMode for the
+        # Bazis libraries. Do not Rebuild: that would rebuild those libraries with v145.
+        $vminstallExit = Invoke-MSBuild -Project $solution -Properties @(
+            '/t:vminstall',
             '/p:Configuration=Release',
             "/p:Platform=$platform",
-            "/p:SolutionDir=$solutionDirMsbuild",
-            "/p:WDK7_PATH=$($env:WDK7_PATH)"
+            "/p:WDK7_PATH=$($env:WDK7_PATH)",
+            "/p:VirtualBoxInterop=$($env:VBOX_INTEROP)"
         )
         if ($vminstallExit -ne 0) {
             throw "MSBuild failed for vminstall Release|$platform"
