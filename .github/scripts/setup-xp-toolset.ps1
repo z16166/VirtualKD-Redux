@@ -131,17 +131,30 @@ function Assert-V141CompilerReady {
         throw "v141 compiler was not found at $cl"
     }
 
+    $atl = Join-Path $tools.FullName 'atlmfc\include\atlbase.h'
+    $afxres = Join-Path $tools.FullName 'atlmfc\include\afxres.h'
+    if (-not (Test-Path $atl) -or -not (Test-Path $afxres)) {
+        throw "v141 ATL/MFC headers were not found under $($tools.FullName)\atlmfc\include"
+    }
+
     $props = Join-Path $VisualStudioPath 'VC\Auxiliary\Build\Microsoft.VCToolsVersion.v141.default.props'
     if (-not (Test-Path $props)) {
         throw "v141 toolset version props were not found at $props"
     }
 
     Write-Host "v141 compiler: $cl"
+    Write-Host "v141 ATL headers: $atl"
     Write-Host "v141 version props: $props"
 }
 
-if (-not (Find-XpToolsetRoot -VisualStudioPath $vsPath)) {
-    Write-Host "v141_xp is missing from $vsPath. Installing Visual Studio 2022 Build Tools with WinXP support."
+$vsAtl = $null
+$vsTools = Get-V141ToolsPath -Root $vsPath
+if ($vsTools) {
+    $vsAtl = Join-Path $vsTools.FullName 'atlmfc\include\atlbase.h'
+}
+
+if (-not (Find-XpToolsetRoot -VisualStudioPath $vsPath) -or -not $vsAtl -or -not (Test-Path $vsAtl)) {
+    Write-Host "v141_xp/ATL is missing from $vsPath. Installing Visual Studio 2022 Build Tools with WinXP support."
     if (-not (Test-Path $bootstrapper)) {
         Invoke-Download -Url 'https://aka.ms/vs/17/release/vs_BuildTools.exe' -OutFile $bootstrapper
     }
@@ -153,6 +166,8 @@ if (-not (Find-XpToolsetRoot -VisualStudioPath $vsPath)) {
         "--installPath `"$buildToolsPath`""
         '--add Microsoft.VisualStudio.Workload.VCTools'
         '--add Microsoft.VisualStudio.Component.VC.v141.x86.x64'
+        '--add Microsoft.VisualStudio.Component.VC.v141.ATL'
+        '--add Microsoft.VisualStudio.Component.VC.v141.MFC'
         '--add Microsoft.VisualStudio.Component.WinXP'
         '--includeRecommended'
     ) -join ' '
@@ -184,14 +199,14 @@ if (-not (Find-XpToolsetRoot -VisualStudioPath $vsPath)) {
 }
 
 $v141Tools = Get-V141ToolsPath -Root $vsPath
-if (-not $v141Tools) {
-    $v141Tools = Get-V141ToolsPath -Root $buildToolsPath
-    if ($v141Tools) {
-        $destMsvc = Join-Path $vsPath 'VC\Tools\MSVC'
-        New-Item -ItemType Directory -Force -Path $destMsvc | Out-Null
-        Write-Host "Copying $($v141Tools.FullName) -> $destMsvc"
-        Copy-Item -Path $v141Tools.FullName -Destination $destMsvc -Recurse -Force
-    }
+$sourceV141Tools = Get-V141ToolsPath -Root $buildToolsPath
+$destAtl = if ($v141Tools) { Join-Path $v141Tools.FullName 'atlmfc\include\atlbase.h' } else { $null }
+if ((-not $v141Tools -or -not (Test-Path $destAtl)) -and $sourceV141Tools) {
+    $destMsvc = Join-Path $vsPath 'VC\Tools\MSVC'
+    New-Item -ItemType Directory -Force -Path $destMsvc | Out-Null
+    Write-Host "Copying $($sourceV141Tools.FullName) -> $destMsvc"
+    Copy-Item -Path $sourceV141Tools.FullName -Destination $destMsvc -Recurse -Force
+    $v141Tools = Get-V141ToolsPath -Root $vsPath
 }
 
 $propsSource = $buildToolsPath
