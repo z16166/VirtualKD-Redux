@@ -14,6 +14,8 @@
 ## Downloads
 [Download the latest VirtualKD-Redux release](https://github.com/4d61726b/VirtualKD-Redux/releases)
 
+This repository also publishes automated unsigned builds on [GitHub Releases](../../releases). Push a tag, or run the **Release** workflow manually.
+
 ## Documentation
 * A quick and easy tutorial can be found [here](https://github.com/4d61726b/VirtualKD-Redux/blob/master/VirtualKD-Redux/Docs/Tutorial.md)
 * Original documentation (May be out of date) can be found [here](http://sysprogs.com/legacy/virtualkd/dox/)
@@ -27,5 +29,9 @@
 2. Edit make.bat to modify VS170COMNTOOLS path if needed
 3. Run make.bat
 4. Use binaries produced in Bundle directory
+
+## CI Releases
+GitHub Actions builds a release zip when a tag is pushed, or when the **Release** workflow is started manually. The zip layout follows the upstream release package. CI builds skip Authenticode signing when `Certs\VKD-Redux_SPC.pfx` is absent.
+
 ## Issues or Feature Requests
 * Issues, bugs, or feature requests can be raised on the [issue tracker on GitHub](https://github.com/4d61726b/VirtualKD-Redux/issues).

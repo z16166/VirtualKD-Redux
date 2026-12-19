@@ -1,0 +1,111 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version. Leave empty to use vkdversion.h
+        required: false
+        default: ''
+      prerelease:
+        description: Mark the GitHub Release as a prerelease
+        type: boolean
+        default: false
+  push:
+    tags:
+      - '*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: version
+        run: .\.github\scripts\resolve-version.ps1 -RequestedVersion '${{ github.event.inputs.version }}'
+
+      - name: Install v141_xp toolset
+        run: .\.github\scripts\setup-xp-toolset.ps1
+
+      - name: Cache WDK 7.1 ISO
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\GRMWDK_EN_7600_1.ISO
+          key: wdk7-iso-7600.16385.1
+
+      - name: Cache extracted WDK 7.1
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\wdk7
+          key: wdk7-extract-7600.16385.1-v1
+
+      - name: Prepare WDK 7.1
+        run: .\.github\scripts\setup-wdk7.ps1
+
+      - name: Prepare VirtualBox 7.2 interop
+        run: .\.github\scripts\register-vbox-typelib.ps1 -Series 7.2
+
+      - name: Build Release binaries
+        run: .\.github\scripts\build.ps1
+
+      - name: Build VirtualBox integration tools
+        run: |
+          foreach ($series in @('6.1', '7.0', '7.1', '7.2')) {
+            .\.github\scripts\build-vbox-integration.ps1 -Series $series
+          }
+
+      - name: Package release zip
+        run: .\.github\scripts\package-release.ps1 -Version '${{ steps.version.outputs.version }}'
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VirtualKD-Redux-${{ steps.version.outputs.version }}
+          path: VirtualKD-Redux-${{ steps.version.outputs.version }}.zip
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ github.event.inputs.prerelease || 'false' }}
+        run: |
+          $zip = "VirtualKD-Redux-$env:VERSION.zip"
+          $notes = @"
+          Automated unsigned build of VirtualKD-Redux $env:VERSION.
+
+          This package is produced by GitHub Actions from this repository. Binaries are not Authenticode-signed.
+          "@
+          $exists = $false
+          gh release view $env:VERSION --repo $env:GITHUB_REPOSITORY 2>$null
+          if ($LASTEXITCODE -eq 0) { $exists = $true }
+
+          if ($exists) {
+            gh release upload $env:VERSION $zip --clobber --repo $env:GITHUB_REPOSITORY
+            if ($LASTEXITCODE -ne 0) { throw "Failed to upload assets to existing release $env:VERSION" }
+          } else {
+            $ghArgs = @(
+              'release', 'create', $env:VERSION, $zip,
+              '--repo', $env:GITHUB_REPOSITORY,
+              '--title', "VirtualKD-Redux $env:VERSION",
+              '--notes', $notes,
+              '--target', $env:GITHUB_SHA
+            )
+            if ($env:GITHUB_REF_TYPE -ne 'tag' -and $env:PRERELEASE -eq 'true') {
+              $ghArgs += '--prerelease'
+            }
+            gh @ghArgs
+            if ($LASTEXITCODE -ne 0) { throw "Failed to create release $env:VERSION" }
+          }

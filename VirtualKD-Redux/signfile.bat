@@ -6,6 +6,6 @@ IF EXIST %1 (
         exit 1
     )
 ) ELSE (
-    echo ERROR: Missing %1. Use gencerts.bat to generate certificates
-    exit 1
+    echo WARNING: Missing %1. Skipping Authenticode signing.
+    exit 0
 )

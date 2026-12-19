@@ -94,7 +94,7 @@
     </None>
     <AppDesigner Include="Properties\" />
   </ItemGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(VirtualBoxInterop)' == ''">
     <COMReference Include="VirtualBox">
       <Guid>{D7569351-1750-46F0-936E-BD127D5BC264}</Guid>
       <VersionMajor>1</VersionMajor>
@@ -104,6 +104,12 @@
       <Isolated>False</Isolated>
       <EmbedInteropTypes>True</EmbedInteropTypes>
     </COMReference>
+  </ItemGroup>
+  <ItemGroup Condition="'$(VirtualBoxInterop)' != ''">
+    <Reference Include="VirtualBox">
+      <HintPath>$(VirtualBoxInterop)</HintPath>
+      <EmbedInteropTypes>True</EmbedInteropTypes>
+    </Reference>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
   <!-- To modify your build process, add your task inside one of the targets below and uncomment it. 
