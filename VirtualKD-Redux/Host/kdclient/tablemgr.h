@@ -77,25 +77,34 @@ struct RPCHandlerRecord_15_5
     void *pUnused;
     char *pCommandPrefix;
     unsigned CommandPrefixLength;
-    // VMWARE-VMX 26.0.1 (Workstation 26) keeps the 40-byte record layout, but uses the
+    // VMWARE-VMX 26.0.1 (Workstation 26) keeps the native record layout, but uses the
     // three bytes that used to be padding after 'Enabled'. Verified against the dispatch
     // code in sub_1400EC630:
-    //   byte 36 (Enabled)          - entry is considered at all
-    //   byte 37 (DisabledByPolicy) - non-zero makes the dispatcher answer "Unknown command"
-    //   byte 38 (RequiresAuth)     - non-zero requires a privileged RPC channel
-    //   byte 39                    - unknown/padding (zero on all observed entries)
-    // The old code only knew about byte 36 and left 37..39 untouched when reusing a free
-    // slot. Explicitly zero them below: a slot that previously held a restricted command
-    // would otherwise keep its flags and our handler would never be called.
+    //   Enabled          - entry is considered at all
+    //   DisabledByPolicy - non-zero makes the dispatcher answer "Unknown command"
+    //   RequiresAuth     - non-zero requires a privileged RPC channel
+    //   Reserved         - unknown/padding (zero on all observed entries)
+    // The old code only knew about Enabled and left the following flags untouched when
+    // reusing a free slot. Explicitly zero them below: a slot that previously held a
+    // restricted command would otherwise keep its flags and our handler would never be called.
     bool Enabled;
     bool DisabledByPolicy;
     bool RequiresAuth;
     bool Reserved;
 };
+#ifdef _WIN64
+// 64-bit pointers make this a 40-byte record; Enabled sits at byte 36.
 static_assert(sizeof(RPCHandlerRecord_15_5) == 40, "Unexpected RPC record size");
 static_assert(offsetof(RPCHandlerRecord_15_5, Enabled) == 36, "Unexpected Enabled offset");
 static_assert(offsetof(RPCHandlerRecord_15_5, DisabledByPolicy) == 37, "Unexpected DisabledByPolicy offset");
 static_assert(offsetof(RPCHandlerRecord_15_5, RequiresAuth) == 38, "Unexpected RequiresAuth offset");
+#else
+// 32-bit pointers shrink the same field order to a 24-byte record; Enabled sits at byte 20.
+static_assert(sizeof(RPCHandlerRecord_15_5) == 24, "Unexpected RPC record size");
+static_assert(offsetof(RPCHandlerRecord_15_5, Enabled) == 20, "Unexpected Enabled offset");
+static_assert(offsetof(RPCHandlerRecord_15_5, DisabledByPolicy) == 21, "Unexpected DisabledByPolicy offset");
+static_assert(offsetof(RPCHandlerRecord_15_5, RequiresAuth) == 22, "Unexpected RequiresAuth offset");
+#endif
 
 // The legacy layout ends after the Enabled flag and has no equivalent fields. Keep the
 // patching template usable with both record types without changing the legacy size.

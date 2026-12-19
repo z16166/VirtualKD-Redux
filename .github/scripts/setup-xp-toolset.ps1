@@ -66,6 +66,78 @@ function Copy-XpToolsetIntoVS {
     New-Item -ItemType Directory -Force -Path $destMsvc | Out-Null
     Write-Host "Copying $($v141Tools.FullName) -> $destMsvc"
     Copy-Item -Path $v141Tools.FullName -Destination $destMsvc -Recurse -Force
+
+    Install-V141ToolsVersionProps -SourceInstall $SourceInstall -DestinationInstall $DestinationInstall -ToolsVersion $v141Tools.Name
+}
+
+function Install-V141ToolsVersionProps {
+    param(
+        [string]$SourceInstall,
+        [string]$DestinationInstall,
+        [string]$ToolsVersion
+    )
+
+    # v141_xp selects PlatformToolsetVersion 141, then MSBuild looks up
+    # VC\Auxiliary\Build\Microsoft.VCToolsVersion.v141.default.props.
+    # Copying only the v150 toolset and 14.16 compiler leaves that file missing,
+    # so VS 2026 silently falls back to the current 14.5x compiler.
+    $sourceAux = Join-Path $SourceInstall 'VC\Auxiliary\Build'
+    $destAux = Join-Path $DestinationInstall 'VC\Auxiliary\Build'
+    New-Item -ItemType Directory -Force -Path $destAux | Out-Null
+
+    foreach ($name in @(
+            'Microsoft.VCToolsVersion.v141.default.props',
+            'Microsoft.VCToolsVersion.v141.default.txt'
+        )) {
+        $sourceFile = Join-Path $sourceAux $name
+        if (Test-Path $sourceFile) {
+            Write-Host "Copying $sourceFile -> $destAux"
+            Copy-Item -Path $sourceFile -Destination $destAux -Force
+        }
+    }
+
+    foreach ($dirName in @('v141', $ToolsVersion)) {
+        $sourceDir = Join-Path $sourceAux $dirName
+        if (Test-Path $sourceDir) {
+            Write-Host "Copying $sourceDir -> $destAux"
+            Copy-Item -Path $sourceDir -Destination $destAux -Recurse -Force
+        }
+    }
+
+    $destProps = Join-Path $destAux 'Microsoft.VCToolsVersion.v141.default.props'
+    if (-not (Test-Path $destProps)) {
+        Write-Host "Writing $destProps to pin VCToolsVersion=$ToolsVersion"
+        @"
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <VCToolsVersion Condition="'`$(VCToolsVersion)' == ''">$ToolsVersion</VCToolsVersion>
+  </PropertyGroup>
+</Project>
+"@ | Set-Content -Path $destProps -Encoding UTF8
+    }
+}
+
+function Assert-V141CompilerReady {
+    param([string]$VisualStudioPath)
+
+    $tools = Get-V141ToolsPath -Root $VisualStudioPath
+    if (-not $tools) {
+        throw "MSVC 14.16 tools were not found in $VisualStudioPath"
+    }
+
+    $cl = Join-Path $tools.FullName 'bin\HostX86\x86\cl.exe'
+    if (-not (Test-Path $cl)) {
+        throw "v141 compiler was not found at $cl"
+    }
+
+    $props = Join-Path $VisualStudioPath 'VC\Auxiliary\Build\Microsoft.VCToolsVersion.v141.default.props'
+    if (-not (Test-Path $props)) {
+        throw "v141 toolset version props were not found at $props"
+    }
+
+    Write-Host "v141 compiler: $cl"
+    Write-Host "v141 version props: $props"
 }
 
 if (-not (Find-XpToolsetRoot -VisualStudioPath $vsPath)) {
@@ -110,5 +182,24 @@ if (-not (Find-XpToolsetRoot -VisualStudioPath $vsPath)) {
     Write-VSDiagnostics
     throw "v141_xp is still unavailable for $vsPath"
 }
+
+$v141Tools = Get-V141ToolsPath -Root $vsPath
+if (-not $v141Tools) {
+    $v141Tools = Get-V141ToolsPath -Root $buildToolsPath
+    if ($v141Tools) {
+        $destMsvc = Join-Path $vsPath 'VC\Tools\MSVC'
+        New-Item -ItemType Directory -Force -Path $destMsvc | Out-Null
+        Write-Host "Copying $($v141Tools.FullName) -> $destMsvc"
+        Copy-Item -Path $v141Tools.FullName -Destination $destMsvc -Recurse -Force
+    }
+}
+
+$propsSource = $buildToolsPath
+if (-not (Test-Path (Join-Path $propsSource 'VC\Auxiliary\Build'))) {
+    $propsSource = $vsPath
+}
+$toolsVersion = if ($v141Tools) { $v141Tools.Name } else { '14.16.27023' }
+Install-V141ToolsVersionProps -SourceInstall $propsSource -DestinationInstall $vsPath -ToolsVersion $toolsVersion
+Assert-V141CompilerReady -VisualStudioPath $vsPath
 
 Write-Host "v141_xp is available for $vsPath"
